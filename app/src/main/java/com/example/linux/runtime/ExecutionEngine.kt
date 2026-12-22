@@ -29,7 +29,8 @@ interface LinuxExecutionEngine {
         context: Context,
         capabilities: LinuxEngineCapabilities,
         instance: LinuxInstanceEntity,
-        commandOverride: String? = null
+        commandOverride: String? = null,
+        sessionConfig: SessionConfig? = null
     ): EngineLaunchPlan
 }
 
@@ -48,7 +49,8 @@ class AvfEngine : LinuxExecutionEngine {
         context: Context,
         capabilities: LinuxEngineCapabilities,
         instance: LinuxInstanceEntity,
-        commandOverride: String?
+        commandOverride: String?,
+        sessionConfig: SessionConfig?
     ): EngineLaunchPlan {
         val qemuBin = capabilities.qemuBinaryPath ?: "/system/bin/sh"
         val args = if (capabilities.qemuBinaryPath != null && !instance.diskImagePath.isNullOrBlank()) {
@@ -95,7 +97,8 @@ class PRootEngine : LinuxExecutionEngine {
         context: Context,
         capabilities: LinuxEngineCapabilities,
         instance: LinuxInstanceEntity,
-        commandOverride: String?
+        commandOverride: String?,
+        sessionConfig: SessionConfig?
     ): EngineLaunchPlan {
         val prootBin = requireNotNull(capabilities.prootBinaryPath) { "libproot.so not bundled in jniLibs" }
         val rootfs = File(instance.rootfsPath).apply { mkdirs() }
@@ -138,6 +141,9 @@ class PRootEngine : LinuxExecutionEngine {
                 linuxDeskHomeDir = linuxDeskHome,
                 sharedStorageDir = sharedStorage,
                 extraBinds = parsedExtraBinds,
+                sessionId = sessionConfig?.sessionId ?: java.util.UUID.randomUUID().toString(),
+                displayNumber = sessionConfig?.displayNumber ?: 1,
+                pulsePort = sessionConfig?.pulsePort ?: 4713,
                 customGuestEnv = parsedCustomEnv,
                 commandOverride = commandOverride,
                 isInteractivePty = capabilities.nativePtyLoaded,
@@ -175,7 +181,8 @@ class QemuEngine : LinuxExecutionEngine {
         context: Context,
         capabilities: LinuxEngineCapabilities,
         instance: LinuxInstanceEntity,
-        commandOverride: String?
+        commandOverride: String?,
+        sessionConfig: SessionConfig?
     ): EngineLaunchPlan {
         val qemuBin = requireNotNull(capabilities.qemuBinaryPath) { "libqemu-system-aarch64.so not bundled" }
         val args = mutableListOf(
@@ -224,7 +231,8 @@ class ChrootEngine : LinuxExecutionEngine {
         context: Context,
         capabilities: LinuxEngineCapabilities,
         instance: LinuxInstanceEntity,
-        commandOverride: String?
+        commandOverride: String?,
+        sessionConfig: SessionConfig?
     ): EngineLaunchPlan {
         val rootfs = instance.rootfsPath
         val guestShell = RootFsPathUtils.detectDefaultShell(File(rootfs))
@@ -269,7 +277,8 @@ class HostLinuxEngine : LinuxExecutionEngine {
         context: Context,
         capabilities: LinuxEngineCapabilities,
         instance: LinuxInstanceEntity,
-        commandOverride: String?
+        commandOverride: String?,
+        sessionConfig: SessionConfig?
     ): EngineLaunchPlan {
         val rootfs = File(instance.rootfsPath).apply { mkdirs() }
         val homeDir = File(rootfs, "home/${instance.username}").apply { mkdirs() }
@@ -465,15 +474,21 @@ class LinuxRuntimeManager(private val context: Context) {
         preferredBackend: LinuxBackendType = LinuxBackendType.fromName(instance.backendType),
         rows: Int = 28,
         cols: Int = 80,
-        commandOverride: String? = null
+        commandOverride: String? = null,
+        sessionConfig: SessionConfig? = null
     ): Result<Pair<InteractivePtySession, EngineLaunchPlan>> {
         val caps = if (fullProbeCompleted) _state.value.capabilities else refreshCapabilities()
         val rootfsDir = File(instance.rootfsPath).apply { mkdirs() }
 
         val engine = selectEngine(preferredBackend, instance)
-        val plan = engine.buildLaunchPlan(context, caps, instance, commandOverride)
+        val plan = engine.buildLaunchPlan(context, caps, instance, commandOverride, sessionConfig)
         // Sync active Android DNS after PRoot package-manager config so real Wi-Fi/cellular DNS is preserved
         syncDnsResolvConf(rootfsDir)
+
+        SupportBundleExporter.recordLog(
+            "proot",
+            "Spawning ${instance.name} [${plan.backend.name}] session=${sessionConfig?.sessionId ?: "ephemeral"} display=:${sessionConfig?.displayNumber ?: 1} pulse=:${sessionConfig?.pulsePort ?: 4713}"
+        )
 
         val sessionResult = PtySessionFactory.spawn(
             command = plan.executable,

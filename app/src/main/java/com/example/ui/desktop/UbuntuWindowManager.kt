@@ -605,6 +605,7 @@ private fun WindowSlot(
                 onToggleWifiLock = { viewModel.toggleServiceWifiLock() },
                 onOpenKeepAliveWizard = { viewModel.openKeepAliveWizard() },
                 onRunSystemDoctor = { viewModel.runSystemDoctor() },
+                onExportSupportBundle = { uri -> viewModel.exportSupportBundle(uri) },
                 onStartOpenSsh = { inst, pw, key -> viewModel.setupAndStartOpenSsh(inst, pw, key) },
                 onStopOpenSsh = { inst -> viewModel.stopOpenSsh(inst) },
                 onRefreshOpenSsh = { viewModel.refreshOpenSshStatus() },

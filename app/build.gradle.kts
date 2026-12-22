@@ -84,7 +84,8 @@ android {
   buildTypes {
     release {
       isCrunchPngs = false
-      isMinifyEnabled = false
+      isMinifyEnabled = true
+      isShrinkResources = true
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
       ndk {
         // Release builds ship arm64-v8a only (Dimensity 9400e / Realme GT 7; never armeabi-v7a)

@@ -290,6 +290,18 @@ internal fun SystemDoctorCategoryContent(ctx: SettingsScreenContext) {
                 Text("Keep-Alive Wizard", fontSize = 12.sp)
             }
         }
+        val bundleLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+            contract = androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/zip")
+        ) { uri ->
+            if (uri != null) ctx.onExportSupportBundle(uri)
+        }
+        OutlinedButton(
+            onClick = { bundleLauncher.launch("linuxdesk-support-bundle.zip") },
+            shape = RoundedCornerShape(8.dp),
+            modifier = Modifier.fillMaxWidth().testTag("doctor_export_bundle_btn")
+        ) {
+            Text("Export Support Bundle (.zip)", fontSize = 12.sp)
+        }
     }
 
     WinSectionTitle("Live Health Checks (${ctx.doctorChecks.size})")

@@ -55,18 +55,31 @@ class PulseAudioBridge {
     private var attachedAudioManager: AudioManager? = null
     private var deviceCallback: AudioDeviceCallback? = null
 
+    @Volatile
+    private var preferredSampleRate: Int = 44100
+
     private var listenerJob: Job? = null
+
+    private fun resolveNativeOutputSampleRate(audioManager: AudioManager, fallback: Int = 44100): Int {
+        return runCatching {
+            val raw = audioManager.getProperty(AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE)?.toIntOrNull()
+            if (raw != null && raw in 8000..192000) raw else fallback
+        }.getOrDefault(fallback)
+    }
 
     fun attachAudioManager(audioManager: AudioManager) {
         if (attachedAudioManager === audioManager) return
         detachAudioManager()
         attachedAudioManager = audioManager
+        preferredSampleRate = resolveNativeOutputSampleRate(audioManager, 44100)
         val cb = object : AudioDeviceCallback() {
             override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
+                preferredSampleRate = resolveNativeOutputSampleRate(audioManager, preferredSampleRate)
                 needsTrackRebuild.set(true)
             }
 
             override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
+                preferredSampleRate = resolveNativeOutputSampleRate(audioManager, preferredSampleRate)
                 needsTrackRebuild.set(true)
             }
         }
@@ -223,7 +236,10 @@ class PulseAudioBridge {
                 if (needsTrackRebuild.compareAndSet(true, false)) {
                     runCatching { track?.stop() }
                     runCatching { track?.release() }
-                    track = buildLowLatencyTrack(sampleRate, bufferMultiplier.get())
+                    val rebuildRate = attachedAudioManager?.let {
+                        resolveNativeOutputSampleRate(it, sampleRate)
+                    } ?: sampleRate
+                    track = buildLowLatencyTrack(rebuildRate, bufferMultiplier.get())
                     track?.play()
                     lastUnderrunCount = track?.underrunCount ?: 0
                 }

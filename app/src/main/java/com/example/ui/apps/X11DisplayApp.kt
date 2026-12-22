@@ -10,6 +10,7 @@ import android.view.SurfaceView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -49,6 +50,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -104,6 +106,7 @@ fun X11DisplayApp(
     var portInput by remember { mutableStateOf(displayState.port.toString()) }
     var passwordInput by remember { mutableStateOf("") }
     var inputMode by remember { mutableStateOf(X11InputMode.DIRECT_TOUCH) }
+    var viewportMode by remember { mutableStateOf(displayClient.getViewportMode()) }
     var showShortcutBar by remember { mutableStateOf(true) }
 
     DisposableEffect(displayClient) {
@@ -168,6 +171,33 @@ fun X11DisplayApp(
             }
 
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                // Viewport Mode Toggle (Fit / Fill / 1:1)
+                TextButton(
+                    onClick = {
+                        val next = when (viewportMode) {
+                            RfbDisplayClient.ViewportMode.FIT -> RfbDisplayClient.ViewportMode.FILL
+                            RfbDisplayClient.ViewportMode.FILL -> RfbDisplayClient.ViewportMode.PIXEL_1_1
+                            RfbDisplayClient.ViewportMode.PIXEL_1_1 -> RfbDisplayClient.ViewportMode.FIT
+                        }
+                        viewportMode = next
+                        displayClient.setViewportMode(next)
+                    },
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                    modifier = Modifier.testTag("x11_toggle_viewport_mode")
+                ) {
+                    Text(
+                        text = when (viewportMode) {
+                            RfbDisplayClient.ViewportMode.FIT -> "FIT"
+                            RfbDisplayClient.ViewportMode.FILL -> "FILL"
+                            RfbDisplayClient.ViewportMode.PIXEL_1_1 -> "1:1"
+                        },
+                        fontFamily = MonoFontFamily,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+
                 // Input Mode Toggle (Touch vs Trackpad)
                 IconButton(
                     onClick = {
@@ -260,12 +290,14 @@ fun X11DisplayApp(
         // Main Area: Live Hardware SurfaceView OR Connection Launcher Card
         if (displayState.connectionState == DisplayConnectionState.CONNECTED) {
             val latestInputMode by rememberUpdatedState(inputMode)
+            val latestViewportMode by rememberUpdatedState(viewportMode)
             val latestDisplayState by rememberUpdatedState(displayState)
             var surfaceViewRef by remember { mutableStateOf<SurfaceView?>(null) }
 
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 AndroidView(
                     factory = { ctx ->
+                        val vpRect = android.graphics.Rect()
                         var lastTrackX = 0f
                         var lastTrackY = 0f
                         var downX = 0f
@@ -296,9 +328,9 @@ fun X11DisplayApp(
                                     val fbW = latestDisplayState.framebufferWidth
                                     val fbH = latestDisplayState.framebufferHeight
                                     if (fbW > 0 && fbH > 0) {
-                                        val fit = RfbDisplayClient.computeAspectFitRect(view.width, view.height, fbW, fbH)
-                                        val relX = ((ev.x - fit.left) / fit.width().coerceAtLeast(1) * fbW).toInt()
-                                        val relY = ((ev.y - fit.top) / fit.height().coerceAtLeast(1) * fbH).toInt()
+                                        RfbDisplayClient.computeViewportRectInto(view.width, view.height, fbW, fbH, latestViewportMode, vpRect)
+                                        val relX = ((ev.x - vpRect.left) / vpRect.width().coerceAtLeast(1) * fbW).toInt()
+                                        val relY = ((ev.y - vpRect.top) / vpRect.height().coerceAtLeast(1) * fbH).toInt()
                                         displayClient.sendPointerEvent(relX, relY, 0)
                                         return@setOnHoverListener true
                                     }
@@ -312,9 +344,9 @@ fun X11DisplayApp(
                                     val fbW = latestDisplayState.framebufferWidth
                                     val fbH = latestDisplayState.framebufferHeight
                                     if (fbW > 0 && fbH > 0 && vScroll != 0f) {
-                                        val fit = RfbDisplayClient.computeAspectFitRect(view.width, view.height, fbW, fbH)
-                                        val relX = ((ev.x - fit.left) / fit.width().coerceAtLeast(1) * fbW).toInt()
-                                        val relY = ((ev.y - fit.top) / fit.height().coerceAtLeast(1) * fbH).toInt()
+                                        RfbDisplayClient.computeViewportRectInto(view.width, view.height, fbW, fbH, latestViewportMode, vpRect)
+                                        val relX = ((ev.x - vpRect.left) / vpRect.width().coerceAtLeast(1) * fbW).toInt()
+                                        val relY = ((ev.y - vpRect.top) / vpRect.height().coerceAtLeast(1) * fbH).toInt()
                                         val btnMask = if (vScroll > 0f) 8 else 16 // RFB Button 4 (scroll up) / Button 5 (scroll down)
                                         displayClient.sendPointerEvent(relX, relY, btnMask)
                                         displayClient.sendPointerEvent(relX, relY, 0)
@@ -341,11 +373,11 @@ fun X11DisplayApp(
                                 val fbW = latestDisplayState.framebufferWidth
                                 val fbH = latestDisplayState.framebufferHeight
                                 if (fbW <= 0 || fbH <= 0) return@setOnTouchListener false
-                                val fit = RfbDisplayClient.computeAspectFitRect(view.width, view.height, fbW, fbH)
+                                RfbDisplayClient.computeViewportRectInto(view.width, view.height, fbW, fbH, latestViewportMode, vpRect)
 
                                 if (latestInputMode == X11InputMode.DIRECT_TOUCH) {
-                                    val relX = ((ev.x - fit.left) / fit.width().coerceAtLeast(1) * fbW).toInt()
-                                    val relY = ((ev.y - fit.top) / fit.height().coerceAtLeast(1) * fbH).toInt()
+                                    val relX = ((ev.x - vpRect.left) / vpRect.width().coerceAtLeast(1) * fbW).toInt()
+                                    val relY = ((ev.y - vpRect.top) / vpRect.height().coerceAtLeast(1) * fbH).toInt()
                                     val isRightClick = ev.pointerCount >= 2
                                     when (ev.actionMasked) {
                                         MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
@@ -623,11 +655,23 @@ private fun X11ControlStrip(
     displayClient: RfbDisplayClient,
     inputMode: X11InputMode
 ) {
+    var ctrlLatched by remember { mutableStateOf(false) }
+    var altLatched by remember { mutableStateOf(false) }
+    var shiftLatched by remember { mutableStateOf(false) }
+    var superLatched by remember { mutableStateOf(false) }
+
+    fun toggleMod(sym: Int, currentlyLatched: Boolean, setter: (Boolean) -> Unit) {
+        val next = !currentlyLatched
+        setter(next)
+        displayClient.sendKeyEvent(sym, next)
+    }
+
     HorizontalDivider(color = Color.White.copy(alpha = 0.1f))
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .background(Color(0xFF1D181D))
+            .horizontalScroll(rememberScrollState())
             .padding(horizontal = 8.dp, vertical = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -640,10 +684,21 @@ private fun X11ControlStrip(
         X11KeyPill("L-Click") { clickAtCursor(1) }
         X11KeyPill("R-Click") { clickAtCursor(4) }
         X11KeyPill("Esc") { displayClient.sendKeyPress(RfbKeySymMapper.KEYSYM_ESCAPE) }
-        X11KeyPill("Super") { displayClient.sendKeyPress(RfbKeySymMapper.KEYSYM_SUPER_L) }
+        X11KeyPill("Tab") { displayClient.sendKeyPress(RfbKeySymMapper.KEYSYM_TAB) }
+        X11KeyPill(if (shiftLatched) "Shift*" else "Shift") { toggleMod(RfbKeySymMapper.KEYSYM_SHIFT_L, shiftLatched) { shiftLatched = it } }
+        X11KeyPill(if (ctrlLatched) "Ctrl*" else "Ctrl") { toggleMod(RfbKeySymMapper.KEYSYM_CONTROL_L, ctrlLatched) { ctrlLatched = it } }
+        X11KeyPill(if (altLatched) "Alt*" else "Alt") { toggleMod(RfbKeySymMapper.KEYSYM_ALT_L, altLatched) { altLatched = it } }
+        X11KeyPill(if (superLatched) "Super*" else "Super") { toggleMod(RfbKeySymMapper.KEYSYM_SUPER_L, superLatched) { superLatched = it } }
         X11KeyPill("Ctrl+C") { displayClient.sendKeyCombo(RfbKeySymMapper.KEYSYM_CONTROL_L, 'c'.code) }
         X11KeyPill("Alt+F4") { displayClient.sendKeyCombo(RfbKeySymMapper.KEYSYM_ALT_L, RfbKeySymMapper.KEYSYM_F4) }
-        Spacer(Modifier.weight(1f))
+        X11KeyPill("←") { displayClient.sendKeyPress(RfbKeySymMapper.KEYSYM_LEFT) }
+        X11KeyPill("↑") { displayClient.sendKeyPress(RfbKeySymMapper.KEYSYM_UP) }
+        X11KeyPill("↓") { displayClient.sendKeyPress(RfbKeySymMapper.KEYSYM_DOWN) }
+        X11KeyPill("→") { displayClient.sendKeyPress(RfbKeySymMapper.KEYSYM_RIGHT) }
+        for (fn in 1..12) {
+            val sym = RfbKeySymMapper.KEYSYM_F1 + (fn - 1)
+            X11KeyPill("F$fn") { displayClient.sendKeyPress(sym) }
+        }
         Text(
             text = inputMode.label,
             fontFamily = MonoFontFamily,

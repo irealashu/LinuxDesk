@@ -66,6 +66,7 @@ import java.util.concurrent.atomic.AtomicLong
 class DesktopViewModel(application: Application) : AndroidViewModel(application) {
 
     private data class LiveContainerSession(
+        val sessionId: String,
         val session: InteractivePtySession,
         val buffer: TerminalStreamBuffer,
         val readerJob: Job
@@ -127,13 +128,18 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
         }
 
         ForegroundLinuxService.onShutdownRequested = {
-            liveSessions.values.forEach { live ->
+            val sessionsCopy = liveSessions.values.toList()
+            liveSessions.clear()
+            sessionsCopy.forEach { live ->
                 live.readerJob.cancel()
                 live.session.terminate()
+                viewModelScope.launch(Dispatchers.IO) {
+                    sessionManager.stopSession(live.sessionId)
+                }
             }
-            liveSessions.clear()
             runtimeManager.terminateAllSessions()
             ForegroundLinuxService.updateActiveSessionCount(0)
+            com.example.linux.runtime.SupportBundleExporter.recordLog("app", "All active Linux sessions terminated cleanly")
             postNotification("LinuxDesk Stopped", "All active Linux sessions terminated cleanly")
         }
 
@@ -145,6 +151,10 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
         }
 
         viewModelScope.launch(Dispatchers.IO) {
+            val reaped = sessionManager.reapOrphanedSessions()
+            if (reaped > 0) {
+                com.example.linux.runtime.SupportBundleExporter.recordLog("app", "Reaped $reaped orphaned PRoot process(es) on startup")
+            }
             runtimeManager.refreshCapabilities()
             repository.ensureDefaultsSeeded(filesystem.rootDir.absolutePath)
             runtimeManager.syncDnsResolvConf(filesystem.rootDir)
@@ -493,18 +503,50 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun exportSupportBundle(destinationUri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val tempZip = File(getApplication<Application>().cacheDir, "linuxdesk_support_${System.currentTimeMillis()}.zip")
+            val distrosDir = File(getApplication<Application>().filesDir, "distros")
+            com.example.linux.runtime.SupportBundleExporter.exportToZip(
+                context = getApplication(),
+                outputFile = tempZip,
+                sessions = sessionManager.sessions.value,
+                distrosRootDir = distrosDir
+            ).fold(
+                onSuccess = { zipFile ->
+                    runCatching {
+                        getApplication<Application>().contentResolver.openOutputStream(destinationUri)?.use { out ->
+                            zipFile.inputStream().use { inp -> inp.copyTo(out) }
+                        } ?: error("Could not open destination URI")
+                        postNotification("Support Bundle Exported", "Saved diagnostics & scrubbed logs (.zip)")
+                    }.onFailure { err ->
+                        postNotification("Export Failed", err.message ?: "Unable to write support bundle")
+                    }
+                    zipFile.delete()
+                },
+                onFailure = { err ->
+                    postNotification("Export Failed", err.message ?: "Unable to build support bundle")
+                }
+            )
+        }
+    }
+
     fun rebootLinuxRuntime() {
         val sessionsCopy = liveSessions.values.toList()
         liveSessions.clear()
         sessionsCopy.forEach { live ->
             live.readerJob.cancel()
             live.session.terminate()
+            viewModelScope.launch(Dispatchers.IO) {
+                sessionManager.stopSession(live.sessionId)
+            }
         }
         ForegroundLinuxService.updateActiveSessionCount(0)
         runtimeManager.terminateAllSessions()
         runtimeManager.refreshCapabilities()
         runtimeManager.syncDnsResolvConf(filesystem.rootDir)
         viewModelScope.launch(Dispatchers.IO) {
+            sessionManager.reapOrphanedSessions()
             _uiState.value.linuxInstances
                 .filter { it.status == LinuxInstanceStatus.RUNNING.name }
                 .forEach { inst ->
@@ -512,6 +554,7 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
                 }
         }
         startLinuxService()
+        com.example.linux.runtime.SupportBundleExporter.recordLog("app", "LinuxCore rebooted; DNS synced & engines refreshed")
         postNotification("LinuxCore Rebooted", "Synced DNS & refreshed runtime engines")
     }
 
@@ -2035,18 +2078,29 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
         }
         launchApp(LinuxAppId.TERMINAL)
 
+        val sessionCfg = sessionManager.allocateSessionConfig(
+            distroId = activeInstance.distroId,
+            sharedDir = (getApplication<Application>().getExternalFilesDir(null) ?: getApplication<Application>().filesDir).absolutePath + "/shared"
+        )
+        sessionManager.markStarting(sessionCfg)
+        if (sessionManager.isLowRamDeviceState()) {
+            postNotification("Low RAM Warning", "Available memory < 15% — consider closing extra sessions")
+        }
+
         viewModelScope.launch(Dispatchers.IO) {
             repository.upsertInstance(activeInstance)
             val spawned = runtimeManager.spawnInteractiveSession(
                 instance = activeInstance,
                 preferredBackend = preferredBackend,
                 rows = 30,
-                cols = 88
+                cols = 88,
+                sessionConfig = sessionCfg
             )
             spawned.fold(
                 onSuccess = { (session, plan) ->
+                    sessionManager.markRunning(sessionCfg.sessionId, session.pid)
                     val streamBuf = TerminalStreamBuffer(maxLines = 3_000)
-                    streamBuf.appendLine("\u001B[1m\u001B[32m✓ Connected to ${activeInstance.name} [${plan.backend.shortBadge}]\u001B[0m")
+                    streamBuf.appendLine("\u001B[1m\u001B[32m✓ Connected to ${activeInstance.name} [${plan.backend.shortBadge}] • :${sessionCfg.displayNumber} / pulse:${sessionCfg.pulsePort}\u001B[0m")
                     if (plan.backend != LinuxBackendType.PROOT && plan.backend != LinuxBackendType.CHROOT) {
                         streamBuf.appendLine("\u001B[33mNote: ${plan.notes}\u001B[0m")
                     }
@@ -2085,6 +2139,7 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
                             streamBuf.appendLine("\u001B[33m[Container session exited — tap Distros/PRoot to launch a new session]\u001B[0m")
                             publishBufferToTab(tabId, streamBuf)
                             liveSessions.remove(tabId)
+                            sessionManager.stopSession(sessionCfg.sessionId)
                             ForegroundLinuxService.updateActiveSessionCount(liveSessions.size)
                             val stillRunningForDistro = _uiState.value.terminalTabs.any {
                                 it.id != tabId && it.containerDistroId == activeInstance.distroId && liveSessions.containsKey(it.id)
@@ -2098,6 +2153,7 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
                     }
 
                     liveSessions[tabId] = LiveContainerSession(
+                        sessionId = sessionCfg.sessionId,
                         session = session,
                         buffer = streamBuf,
                         readerJob = collectorJob
@@ -2121,6 +2177,8 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
                     }
                 },
                 onFailure = { err ->
+                    sessionManager.markFailed(sessionCfg.sessionId, err.message ?: "Launch failed")
+                    com.example.linux.runtime.SupportBundleExporter.recordLog("proot", "Launch failed for ${activeInstance.name}: ${err.message}")
                     runCatching {
                         repository.upsertInstance(activeInstance.copy(status = LinuxInstanceStatus.STOPPED.name))
                     }
@@ -2174,6 +2232,9 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
         liveSessions.remove(tabId)?.let { live ->
             live.readerJob.cancel()
             live.session.terminate()
+            viewModelScope.launch(Dispatchers.IO) {
+                sessionManager.stopSession(live.sessionId)
+            }
         }
         ForegroundLinuxService.updateActiveSessionCount(liveSessions.size)
         _uiState.update { state ->
