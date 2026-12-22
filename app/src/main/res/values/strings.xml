@@ -1,0 +1,21 @@
+<resources>
+    <string name="app_name">LinuxDesk</string>
+    <string name="cd_dash_launcher">Open Applications Dash</string>
+    <string name="cd_trash_folder">Open Trash</string>
+    <string name="cd_quick_settings">Open Quick Settings</string>
+    <string name="cd_window_close">Close Window</string>
+    <string name="cd_window_maximize">Maximize or Restore Window</string>
+    <string name="cd_window_minimize">Minimize Window</string>
+    <string name="cd_window_split">Toggle Split Screen</string>
+    <string name="cd_navigate_up">Navigate Up</string>
+    <string name="cd_new_folder">Create New Folder</string>
+    <string name="cd_new_file">Create New File</string>
+    <string name="cd_open_terminal">Open Terminal Here</string>
+    <string name="cd_run_script">Run Script in Terminal</string>
+    <string name="cd_save_file">Save File</string>
+    <string name="cd_browser_back">Browser Back</string>
+    <string name="cd_browser_forward">Browser Forward</string>
+    <string name="cd_browser_reload">Reload Page</string>
+    <string name="cd_terminal_new_tab">New Terminal Tab</string>
+    <string name="cd_terminal_interrupt">Send Ctrl+C Interrupt</string>
+</resources>

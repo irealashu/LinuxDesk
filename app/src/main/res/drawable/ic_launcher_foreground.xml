@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Centered strictly inside the 66dp adaptive icon safe zone (21..87) -->
+    <group
+        android:pivotX="54"
+        android:pivotY="54"
+        android:scaleX="0.68"
+        android:scaleY="0.68">
+
+        <!-- Sleek Linux outer halo ring -->
+        <path
+            android:fillColor="#00000000"
+            android:strokeColor="#FF7CA7CC"
+            android:strokeWidth="5.4"
+            android:pathData="M54,10a44,44 0,1 1,0 88a44,44 0,1 1,0 -88z" />
+
+        <!-- Minimalist Tux Penguin silhouette body & flippers -->
+        <path
+            android:fillColor="#FFEAF2FA"
+            android:pathData="M54,21 C68.5,21 71.5,34 69.5,45.5 C77.5,55.5 80.5,68 75.5,75 C71.5,77 69.5,69.5 67.5,78 C63.5,85 44.5,85 40.5,78 C38.5,69.5 36.5,77 32.5,75 C27.5,68 30.5,55.5 38.5,45.5 C36.5,34 39.5,21 54,21 Z" />
+
+        <!-- Dark inner chest contrast -->
+        <path
+            android:fillColor="#FF131D28"
+            android:pathData="M54,49 a11,14.5 0,1 1,0 29 a11,14.5 0,1 1,0 -29 z" />
+
+        <!-- Bright inner belly highlight -->
+        <path
+            android:fillColor="#EBFFFFFF"
+            android:pathData="M54,52 a8.5,11.5 0,1 1,0 23 a8.5,11.5 0,1 1,0 -23 z" />
+
+        <!-- Tux Eyes -->
+        <path
+            android:fillColor="#FF131D28"
+            android:pathData="M48,33.5 a3.2,3.2 0,1 1,0 0.01 z" />
+        <path
+            android:fillColor="#FF131D28"
+            android:pathData="M60,33.5 a3.2,3.2 0,1 1,0 0.01 z" />
+
+        <!-- Golden-amber Tux Beak -->
+        <path
+            android:fillColor="#FFFFB300"
+            android:pathData="M48,39.5 L60,39.5 L54,46.8 Z" />
+
+        <!-- Left & Right Golden Tux Feet -->
+        <path
+            android:fillColor="#FFFFB300"
+            android:pathData="M44.5,80.5 a6.8,3.9 0,1 1,0 7.8 a6.8,3.9 0,1 1,0 -7.8 z" />
+        <path
+            android:fillColor="#FFFFB300"
+            android:pathData="M63.5,80.5 a6.8,3.9 0,1 1,0 7.8 a6.8,3.9 0,1 1,0 -7.8 z" />
+    </group>
+</vector>
